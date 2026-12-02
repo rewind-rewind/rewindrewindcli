@@ -67,3 +67,17 @@ test("feedback commands send project management requests", async () => {
     assert.deepEqual(call.body, body);
   }
 });
+
+test("stale feedback review includes the current revision even on older servers", async () => {
+  const io = harness([]);
+  const calls = [];
+  io.fetch = async (url, init) => {
+    calls.push(init.method + " " + new URL(url).pathname);
+    return init.method === "POST"
+      ? Response.json({ error: { code: "stale_revision", message: "changed" } }, {status:409})
+      : Response.json({feedback:{revision:3}});
+  };
+  assert.equal(await main(["feedback", "review", "abc", "--revision", "1", "--json"], io), 2);
+  assert.match(io.stderr.text, /stale_revision.*current revision 3/);
+  assert.deepEqual(calls, ["POST /api/projects/p1/feedback/abc/review", "GET /api/projects/p1/feedback/abc"]);
+});

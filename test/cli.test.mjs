@@ -28,7 +28,7 @@ test("installed bin symlink executes the cli", async () => {
     const link = join(temp, "rewindrewind");
     await symlink(join(thisDir, "..", "bin", "rewindrewind.mjs"), link);
     const { stdout } = await execFileP(link, ["--version"]);
-    assert.equal(stdout.trim(), "0.6.0");
+    assert.equal(stdout.trim(), "0.6.1");
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -982,7 +982,7 @@ function harness(overrides = {}) {
   };
 }
 
-function releaseManifest(version = "0.6.0") {
+function releaseManifest(version = "0.6.1") {
   return {
     schema_version: 1,
     source: "github",
@@ -1005,7 +1005,7 @@ test("update --check reports a newer semantic version without installing it", as
 
   assert.equal(await main(["update", "--check", "--json"], io), 0);
   const out = JSON.parse(io.stdout.text);
-  assert.equal(out.current_version, "0.6.0");
+  assert.equal(out.current_version, "0.6.1");
   assert.equal(out.latest_version, "0.7.0");
   assert.equal(out.update_available, true);
   assert.equal(out.updated, false);
@@ -1061,7 +1061,7 @@ test("ordinary human commands show a fresh cached update notice", async () => {
     });
 
     assert.equal(await main(["health"], io), 0);
-    assert.match(io.stderr.text, /Update available.*0\.6\.0.*0\.7\.0/);
+    assert.match(io.stderr.text, /Update available.*0\.6\.1.*0\.7\.0/);
     assert.match(io.stderr.text, /rewindrewind update --yes/);
   } finally {
     await rm(temp, { recursive: true, force: true });

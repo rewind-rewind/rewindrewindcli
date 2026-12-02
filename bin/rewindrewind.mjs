@@ -2430,7 +2430,8 @@ async function feedback(ctx, action = "list") {
     const defaults = queryFromOptions(ctx.options, provenance);
     if (Object.keys(defaults).length) body.provenance = { ...body.provenance, ...defaults };
     if (ctx.options["expected-revision"] !== undefined) body.expected_revision = feedbackRevision(ctx, "expected-revision", 0);
-    return request(ctx, "POST", base, { body });
+    const query = compact({ output_kind: body.output_kind, output_id: body.output_id, identity_id: body.identity_id ?? body.respondent_key, target_key: body.target_key });
+    return feedbackWrite(ctx, base, body, `${base}/current`, query);
   }
   if (action === "erase") {
     const fields = ["identity-id", "output-id", "output-kind"];
@@ -2444,7 +2445,7 @@ async function feedback(ctx, action = "list") {
   const path = `${base}/${encodeURIComponent(id)}`;
   switch (action) {
     case "get": return request(ctx, "GET", path);
-    case "review": return request(ctx, "POST", `${path}/review`, { body: { revision: feedbackRevision(ctx, "revision", 1) } });
+    case "review": return feedbackWrite(ctx, `${path}/review`, { revision: feedbackRevision(ctx, "revision", 1) }, path);
     case "note": return request(ctx, "POST", `${path}/notes`, { body: { body: requiredOption(ctx.options, "body") } });
     case "close": return request(ctx, "PATCH", path, { body: { status: "closed", disposition: requiredOption(ctx.options, "disposition") } });
     case "reopen": return request(ctx, "PATCH", path, { body: { status: "open" } });
@@ -2453,6 +2454,22 @@ async function feedback(ctx, action = "list") {
       return request(ctx, "PATCH", path, { body: { assignee_user_id: user === "none" ? null : user } });
     }
     default: throw usage("Unknown feedback action. See rewindrewind help feedback.");
+  }
+}
+
+async function feedbackWrite(ctx, path, body, currentPath, query) {
+  try {
+    return await request(ctx, "POST", path, { body });
+  } catch (error) {
+    if (["stale_revision", "revision_conflict", "idempotency_conflict"].includes(error.response?.error?.code) && error.response.current_revision == null) {
+      const current = await request(ctx, "GET", currentPath, {query}).catch(() => undefined);
+      if (current && Object.hasOwn(current, "feedback")) {
+        const revision = current.feedback?.revision ?? 0;
+        error.message += ` (current revision ${revision})`;
+        error.response.current_revision = revision;
+      }
+    }
+    throw error;
   }
 }
 
