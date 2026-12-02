@@ -93,6 +93,7 @@ const COMMAND_DIRECTORY = [
   { command: "notifications get|update|environment", summary: "Configure project issue-email defaults, cadence, and environment overrides." },
   { command: "contacts add|import|find|show|list|log|stage|link|merge|fields|settings", summary: "Manage project contacts, typed fields, history and first-touch reservations." },
   { command: "orgs add|import|find|show|list|log|stage|link|merge|fields", summary: "Manage project organizations and their contacts." },
+  { command: "feedback submit|current|list|get|review|assign|close|reopen|note|backlog|erase", summary: "Submit answers and operate the review queue." },
   { command: "support submit|list|get|reply|note|edit-note|status|assign|settings|erase", summary: "Submit requests and operate the support inbox." },
   { command: "events send|batch|list|raw", summary: "Send or inspect product analytics events." },
   { command: "visits send|list", summary: "Send a daily visit/DAU signal, or read the per-day visit series." },
@@ -613,6 +614,14 @@ const HELP_TOPICS = {
     commands: ["rewindrewind contacts add --name Alice --email alice@example.com --fields '{\"score\":9}'", "rewindrewind contacts import --data @leads.json", "rewindrewind contacts find --email alice@example.com", "rewindrewind contacts list --stage qualified", "rewindrewind contacts show <id>", "rewindrewind contacts log <id> --body <text> --channel email --direction outbound --occurred-at <ISO-time>", "rewindrewind contacts stage <id> --stage qualified", "rewindrewind contacts link <id> --identity-id <id> [--org-id <id>]", "rewindrewind contacts merge <id> --source <duplicate-id>", "rewindrewind contacts fields [--data @fields.json]", "rewindrewind contacts settings [--data @settings.json]", "rewindrewind contacts reserve-first-touch <id>", "rewindrewind contacts finish-first-touch <id> --attempt-id <id> --status uncertain", "rewindrewind orgs add --name Acme --domain example.com"],
     see_also: ["help support"],
   },
+  feedback: {
+    id: "feedback",
+    title: "Process feedback",
+    summary: "Submit and review answers with the account admin API key.",
+    details: ["Review acknowledges the revision staff saw. Reviewed does not mean fixed. Work stays open until closed with a disposition.", "Use --data @file or --data - for a complete submission. Add --json to any command."],
+    commands: ["submit --data @answer.json", "current --output-kind sprite_sheet --output-id job --identity-id user", "list --review unreviewed", "get <id>", "review <id> --revision 1", "assign <id> --user <user-id|none>", "close <id> --disposition fixed", "reopen <id>", "note <id> --body <text>", "backlog", "erase --identity-id <user-id>"].map(command => `rewindrewind feedback ${command}`),
+    see_also: [`${DEFAULT_BASE_URL}/docs#feedback`],
+  },
   support: {
     id: "support",
     title: "Support Inbox",
@@ -875,6 +884,8 @@ async function dispatch(ctx) {
     case "orgs":
     case "organizations":
       return crm(ctx, action, "organizations");
+    case "feedback":
+      return feedback(ctx, action);
     case "support":
       return support(ctx, action);
     case "usage":
@@ -1438,6 +1449,7 @@ function commandHelp(name) {
     contacts: { usage: HELP_TOPICS.contacts.commands, details: HELP_TOPICS.contacts.details, see_also: HELP_TOPICS.contacts.see_also },
     orgs: { usage: HELP_TOPICS.contacts.commands.map((line) => line.replace("contacts", "orgs")), details: HELP_TOPICS.contacts.details, see_also: ["help contacts"] },
     organizations: { usage: HELP_TOPICS.contacts.commands.map((line) => line.replace("contacts", "organizations")), see_also: ["help contacts"] },
+    feedback: { usage: HELP_TOPICS.feedback.commands, details: HELP_TOPICS.feedback.details },
     support: { usage: HELP_TOPICS.support.commands, details: HELP_TOPICS.support.details, see_also: HELP_TOPICS.support.see_also },
     usage: { usage: ["rewindrewind usage get", "rewindrewind usage get --account <account-id>"], see_also: ["projects list"] },
     api: { usage: ["rewindrewind api get /api/projects", "rewindrewind api post /v1/events --data @event.json", "rewindrewind api get /openapi.json --no-auth"], see_also: ["openapi"] },
@@ -2400,6 +2412,56 @@ async function crm(ctx, action = "list", resource) {
   throw usage(`Unknown ${resource} action: ${action}`);
 }
 
+async function feedback(ctx, action = "list") {
+  const base = `/api/projects/${encodeURIComponent(projectId(ctx))}/feedback`;
+  const identity = ["output-kind", "output-id", "target-key", "identity-id"];
+  const filters = ["review", "status", "rating", "output-kind", "pipeline-key", "pipeline-version", "environment", "older-than-minutes", "limit", "cursor"];
+  if (["current", "backlog", "list"].includes(action)) {
+    const fields = action === "current" ? identity : filters;
+    assertKnownOptions(ctx, `feedback ${action}`, fields);
+    return request(ctx, "GET", action === "list" ? base : `${base}/${action}`, { query: queryFromOptions(ctx.options, fields) });
+  }
+  if (action === "submit") {
+    const fields = [...identity, "rating", "explanation", "idempotency-key"];
+    const provenance = ["output-produced-at", "environment", "release", "pipeline-key", "pipeline-version", "source-commit"];
+    assertKnownOptions(ctx, "feedback submit", [...fields, ...provenance, "expected-revision", "data"]);
+    const input = ctx.options.data === undefined ? {} : await jsonInput(ctx.options.data, ctx.streams.stdin);
+    const body = { ...input, ...queryFromOptions(ctx.options, fields) };
+    const defaults = queryFromOptions(ctx.options, provenance);
+    if (Object.keys(defaults).length) body.provenance = { ...body.provenance, ...defaults };
+    if (ctx.options["expected-revision"] !== undefined) body.expected_revision = feedbackRevision(ctx, "expected-revision", 0);
+    return request(ctx, "POST", base, { body });
+  }
+  if (action === "erase") {
+    const fields = ["identity-id", "output-id", "output-kind"];
+    assertKnownOptions(ctx, "feedback erase", fields);
+    const body = queryFromOptions(ctx.options, fields);
+    if (!body.identity_id && !body.output_id) throw usage("Supply --identity-id or --output-id.");
+    return request(ctx, "POST", `${base}/erase`, { body });
+  }
+  const id = ctx.command[2];
+  if (!id) throw usage(`Expected feedback ${action} <id>.`);
+  const path = `${base}/${encodeURIComponent(id)}`;
+  switch (action) {
+    case "get": return request(ctx, "GET", path);
+    case "review": return request(ctx, "POST", `${path}/review`, { body: { revision: feedbackRevision(ctx, "revision", 1) } });
+    case "note": return request(ctx, "POST", `${path}/notes`, { body: { body: requiredOption(ctx.options, "body") } });
+    case "close": return request(ctx, "PATCH", path, { body: { status: "closed", disposition: requiredOption(ctx.options, "disposition") } });
+    case "reopen": return request(ctx, "PATCH", path, { body: { status: "open" } });
+    case "assign": {
+      const user = requiredOption(ctx.options, "user");
+      return request(ctx, "PATCH", path, { body: { assignee_user_id: user === "none" ? null : user } });
+    }
+    default: throw usage("Unknown feedback action. See rewindrewind help feedback.");
+  }
+}
+
+function feedbackRevision(ctx, name, minimum) {
+  const value = Number(requiredOption(ctx.options, name));
+  if (!Number.isSafeInteger(value) || value < minimum) throw usage(`--${name} requires an integer of at least ${minimum}.`);
+  return value;
+}
+
 async function support(ctx, action) {
   const conversationId = ctx.command[2];
   if (action === "submit" || action === "send") {
@@ -2699,7 +2761,9 @@ async function request(ctx, method, path, options = {}) {
   const data = text && contentType.includes("application/json") ? parseJson(text, `Response from ${url}`) : text;
   if (!res.ok && !(options.acceptedStatuses ?? []).includes(res.status)) {
     const message = data && typeof data === "object" && data.error?.message ? data.error.message : `${res.status} ${res.statusText}`;
-    const error = new CliError(`RewindRewind API error: ${message}`, res.status >= 400 && res.status < 500 ? 2 : 1);
+    const conflict = res.status === 409 && data?.error?.code ? `${data.error.code}: ` : "";
+    const revision = data?.current_revision == null ? "" : ` (current revision ${data.current_revision})`;
+    const error = new CliError(`RewindRewind API error: ${conflict}${message}${revision}`, res.status >= 400 && res.status < 500 ? 2 : 1);
     error.response = data;
     throw error;
   }

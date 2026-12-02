@@ -41,3 +41,29 @@ test("raw CRM requests select an admin key; identify keeps the public key", asyn
   assert.equal(seen[0].authorization, "Bearer rr_admin_secret");
   assert.equal(seen[1].authorization, "Bearer rrpub_public");
 });
+
+test("feedback commands send project management requests", async () => {
+  const seen = [];
+  const io = harness(seen);
+  const cases = [
+    [["submit", "--data", '{"rating":"positive"}'], "POST", "", {rating:"positive"}],
+    [["current", "--identity-id", "u"], "GET", "/current?identity_id=u"],
+    [["list", "--pipeline-version", "v1"], "GET", "?pipeline_version=v1"],
+    [["get", "abc"], "GET", "/abc"],
+    [["review", "abc", "--revision", "2"], "POST", "/abc/review", {revision:2}],
+    [["assign", "abc", "--user", "none"], "PATCH", "/abc", {assignee_user_id:null}],
+    [["close", "abc", "--disposition", "fixed"], "PATCH", "/abc", {status:"closed",disposition:"fixed"}],
+    [["reopen", "abc"], "PATCH", "/abc", {status:"open"}],
+    [["note", "abc", "--body", "checked"], "POST", "/abc/notes", {body:"checked"}],
+    [["backlog"], "GET", "/backlog"],
+    [["erase", "--output-id", "job"], "POST", "/erase", {output_id:"job"}],
+  ];
+  for (const [args, method, suffix, body] of cases) {
+    assert.equal(await main(["feedback", ...args, "--json"], io), 0, io.stderr.text);
+    const call = seen.at(-1);
+    assert.equal(call.method, method);
+    assert.equal(call.authorization, "Bearer rr_admin_secret");
+    assert.equal(call.url.pathname + call.url.search, "/api/projects/p1/feedback" + suffix);
+    assert.deepEqual(call.body, body);
+  }
+});
