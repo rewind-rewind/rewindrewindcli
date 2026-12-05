@@ -121,6 +121,13 @@ notice when a newer semantic version is available. Structured `status` and
 3. **App events** — `rewind.captureEvent("checkout.completed", { total: 42 })` in code,
    or `rewindrewind events send --type checkout.completed --properties '{"total":42}'`.
 
+When you report your own work as an agent, not your app's telemetry, name
+yourself: add `--agent-id <name>` (and `--agent-run-id <id>` for one run or
+session) to `events send` and `exceptions send`, or export
+`REWINDREWIND_AGENT_ID` / `REWINDREWIND_AGENT_RUN_ID` once. Read a stream back
+with `rewindrewind events list --agent-id <name>`, and separate agent events
+from app telemetry with `--agents only` or `--agents exclude`.
+
 ## Primitives — you can do EVERYTHING from the CLI
 
 ```sh

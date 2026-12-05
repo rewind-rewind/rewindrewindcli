@@ -87,6 +87,8 @@ export REWINDREWIND_API_KEY=rr_xxx
 export REWINDREWIND_PROJECT_KEY=rrpub_xxx
 export REWINDREWIND_PROJECT_ID=PROJECT_ID
 export REWINDREWIND_BASE_URL=https://rewindrewind.com
+export REWINDREWIND_AGENT_ID=release-bot
+export REWINDREWIND_AGENT_RUN_ID=run-42
 ```
 
 Each key can also use a matching `_FILE` environment variable that points to a file containing the key.
@@ -129,6 +131,23 @@ rewindrewind events raw EVENT_ID
 `events list` filters `received_at` (delivery time), not the timestamp in the
 event payload. `--since` and `--until` remain available as compatibility aliases
 for `--from` and `--to`.
+
+Report an agent's own work, then read it back:
+
+```sh
+rewindrewind events send --type deploy.finished --agent-id release-bot --agent-run-id run-42
+rewindrewind exceptions send --message "Deploy failed" --agent-id release-bot --agent-run-id run-42
+rewindrewind events list --agent-id release-bot --agent-run-id run-42
+rewindrewind events list --agents only
+rewindrewind events list --agents exclude
+```
+
+`--agent-id` names the agent that wrote the record. `--agent-run-id` is optional
+and groups one run or session; it requires an agent id. A harness can export
+`REWINDREWIND_AGENT_ID` and `REWINDREWIND_AGENT_RUN_ID` once: `events send`,
+`events batch`, and `exceptions send` use them when the flag and the payload
+leave the field out. `events list` ignores those variables, so it returns every
+event unless you pass `--agent-id`, `--agent-run-id`, or `--agents only|exclude`.
 
 Send an exception and manage grouped issues:
 

@@ -571,11 +571,16 @@ const HELP_TOPICS = {
       "Use stable event names and put variable details in JSON properties.",
       "Event list time filters apply to received_at (delivery time), not the event payload timestamp.",
       "--since and --until are compatibility aliases for --from and --to.",
+      "An agent reporting its own work sends --agent-id, and --agent-run-id when one run is worth reading alone. REWINDREWIND_AGENT_ID and REWINDREWIND_AGENT_RUN_ID supply both to events send, events batch, and exceptions send when the flag and payload leave them out.",
+      "events list never filters by those variables: pass --agent-id, --agent-run-id, or --agents only|exclude.",
     ],
     commands: [
       "rewindrewind events send --type checkout.completed --properties '{\"total\":42}'",
+      "rewindrewind events send --type deploy.finished --agent-id release-bot --agent-run-id run-42",
       "rewindrewind events batch --file @events.json",
       "rewindrewind events list --from 2026-08-20T00:00:00Z --to 2026-08-21T00:00:00Z --environment production --limit 50",
+      "rewindrewind events list --agent-id release-bot --agent-run-id run-42",
+      "rewindrewind events list --agents exclude",
       "rewindrewind events raw <event-id>",
     ],
     see_also: ["help sdk", `${DOCS_URL}#events`],
@@ -587,6 +592,7 @@ const HELP_TOPICS = {
     details: [
       CORE_CONCEPTS[1].summary,
       "Capture at framework boundaries and preserve normal error propagation unless the app already handles the error.",
+      "exceptions send takes --agent-id and --agent-run-id, or REWINDREWIND_AGENT_ID and REWINDREWIND_AGENT_RUN_ID, when an agent reports its own failure.",
     ],
     commands: [
       "rewindrewind exceptions send --message \"Stripe webhook failed\" --level error",
@@ -979,6 +985,10 @@ async function sdkCommand(ctx, action) {
           REWINDREWIND_PROJECT_KEY_FILE: "path to a file containing the project key",
           REWINDREWIND_PROJECT_ID: "project id for admin read/update commands",
           REWINDREWIND_BASE_URL: DEFAULT_BASE_URL,
+        },
+        agent: {
+          REWINDREWIND_AGENT_ID: "agent name the CLI stamps on events and exceptions it sends",
+          REWINDREWIND_AGENT_RUN_ID: "optional run or session id sent with REWINDREWIND_AGENT_ID",
         },
       },
       note: "Run `rewindrewind init` to fetch and save the project key after configuring an admin key.",
@@ -2562,6 +2572,15 @@ async function usageCommand(ctx, action) {
   throw usage("Expected `usage get`.");
 }
 
+const AGENT_SCOPES = ["only", "exclude"];
+
+function agentAttribution(ctx, payload = {}) {
+  return {
+    agent_id: stringOption(ctx.options, "agent-id") ?? payload.agent_id ?? (env("REWINDREWIND_AGENT_ID", ctx.io) || undefined),
+    agent_run_id: stringOption(ctx.options, "agent-run-id") ?? payload.agent_run_id ?? (env("REWINDREWIND_AGENT_RUN_ID", ctx.io) || undefined),
+  };
+}
+
 async function events(ctx, action) {
   if (action === "send") {
     const payload = ctx.options.payload === undefined ? {} : await jsonInput(ctx.options.payload, ctx.streams.stdin);
@@ -2577,17 +2596,24 @@ async function events(ctx, action) {
         environment: stringOption(ctx.options, "environment") ?? payload.environment,
         release: stringOption(ctx.options, "release") ?? payload.release,
         source: stringOption(ctx.options, "source") ?? payload.source,
+        ...agentAttribution(ctx, payload),
         properties: properties ?? payload.properties,
       }),
     });
   }
   if (action === "batch") {
     const body = await jsonInput(requiredOption(ctx.options, "file"), ctx.streams.stdin);
-    return request(ctx, "POST", "/v1/events/batch", { keyKind: "project", body: Array.isArray(body) ? { events: body } : body });
+    const batch = Array.isArray(body) ? { events: body } : body;
+    const events = Array.isArray(batch?.events)
+      ? batch.events.map((event) => (event && typeof event === "object" ? compact({ ...event, ...agentAttribution(ctx, event) }) : event))
+      : batch?.events;
+    return request(ctx, "POST", "/v1/events/batch", { keyKind: "project", body: Array.isArray(events) ? { ...batch, events } : batch });
   }
   if (action === "list") {
-    assertKnownOptions(ctx, "events list", ["limit", "cursor", "from", "to", "since", "until", "type", "environment", "release", "source", "identity_id", "identity-id"]);
-    const query = queryFromOptions(ctx.options, ["limit", "cursor", "from", "to", "type", "environment", "release", "source", "identity_id", "identity-id"]);
+    const agents = stringOption(ctx.options, "agents");
+    if (agents !== undefined && !AGENT_SCOPES.includes(agents)) throw usage(`Unknown --agents value: ${agents}. Expected only or exclude.`);
+    assertKnownOptions(ctx, "events list", ["limit", "cursor", "from", "to", "since", "until", "type", "environment", "release", "source", "identity_id", "identity-id", "agent_id", "agent-id", "agent_run_id", "agent-run-id", "agents"]);
+    const query = queryFromOptions(ctx.options, ["limit", "cursor", "from", "to", "type", "environment", "release", "source", "identity_id", "identity-id", "agent_id", "agent-id", "agent_run_id", "agent-run-id", "agents"]);
     if (query.from === undefined && ctx.options.since !== undefined) query.from = last(ctx.options.since);
     if (query.to === undefined && ctx.options.until !== undefined) query.to = last(ctx.options.until);
     return request(ctx, "GET", `/api/projects/${encodeURIComponent(projectId(ctx))}/events`, {
@@ -2637,6 +2663,7 @@ async function exceptions(ctx, action) {
       level: stringOption(ctx.options, "level") ?? payload.level,
       message: stringOption(ctx.options, "message") ?? payload.message,
       fingerprint: stringOption(ctx.options, "fingerprint") ?? payload.fingerprint,
+      ...agentAttribution(ctx, payload),
     }),
   });
 }

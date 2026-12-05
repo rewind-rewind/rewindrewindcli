@@ -28,7 +28,7 @@ test("installed bin symlink executes the cli", async () => {
     const link = join(temp, "rewindrewind");
     await symlink(join(thisDir, "..", "bin", "rewindrewind.mjs"), link);
     const { stdout } = await execFileP(link, ["--version"]);
-    assert.equal(stdout.trim(), "0.6.1");
+    assert.equal(stdout.trim(), "0.7.0");
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -357,6 +357,63 @@ test("events send uses the project key and merges flags into payload", async () 
     environment: "production",
     properties: { plan: "pro" },
   });
+});
+
+test("agent attribution comes from flags, then the payload, then the environment", async () => {
+  const seen = [];
+  const io = (env = {}, stdin) => harness({
+    stdin,
+    env: { REWINDREWIND_PROJECT_KEY: "rrpub_pub", REWINDREWIND_BASE_URL: "https://rw.test", ...env },
+    fetch: async (url, init) => {
+      seen.push({ url: String(url), body: JSON.parse(init.body) });
+      return jsonResponse({ ok: true }, 202);
+    },
+  });
+  const ambient = { REWINDREWIND_AGENT_ID: "hb-agent47", REWINDREWIND_AGENT_RUN_ID: "session-9" };
+
+  assert.equal(await main(["events", "send", "--type", "sweep.run", "--environment", "production"], io(ambient)), 0);
+  assert.deepEqual(seen.pop().body, { type: "sweep.run", environment: "production", agent_id: "hb-agent47", agent_run_id: "session-9" });
+
+  assert.equal(await main(["events", "send", "--payload", "{\"type\":\"sweep.run\",\"environment\":\"production\",\"agent_id\":\"reviewer\"}"], io(ambient)), 0);
+  assert.deepEqual(seen.pop().body, { type: "sweep.run", environment: "production", agent_id: "reviewer", agent_run_id: "session-9" });
+
+  assert.equal(await main(["events", "send", "--type", "sweep.run", "--environment", "production", "--agent-id", "cli", "--agent-run-id", "r1"], io(ambient)), 0);
+  assert.deepEqual(seen.pop().body, { type: "sweep.run", environment: "production", agent_id: "cli", agent_run_id: "r1" });
+
+  assert.equal(await main(["events", "send", "--type", "checkout.completed", "--environment", "production"], io({ REWINDREWIND_AGENT_ID: "" })), 0);
+  assert.deepEqual(seen.pop().body, { type: "checkout.completed", environment: "production" });
+
+  assert.equal(await main(["exceptions", "send", "--message", "sweep failed", "--environment", "production"], io(ambient)), 0);
+  assert.deepEqual(seen.pop().body, { environment: "production", message: "sweep failed", agent_id: "hb-agent47", agent_run_id: "session-9" });
+
+  assert.equal(await main(["events", "batch", "--file", "[{\"type\":\"a\",\"environment\":\"production\"},{\"type\":\"b\",\"environment\":\"production\",\"agent_id\":\"reviewer\",\"agent_run_id\":\"r2\"}]"], io({ REWINDREWIND_AGENT_ID: "hb-agent47" })), 0);
+  assert.deepEqual(seen.pop().body, { events: [
+    { type: "a", environment: "production", agent_id: "hb-agent47" },
+    { type: "b", environment: "production", agent_id: "reviewer", agent_run_id: "r2" },
+  ] });
+});
+
+test("events list filters by agent only when asked", async () => {
+  const seen = [];
+  const io = () => harness({
+    env: { REWINDREWIND_API_KEY: "rr_admin_secret", REWINDREWIND_PROJECT_ID: "p1", REWINDREWIND_BASE_URL: "https://rw.test", REWINDREWIND_AGENT_ID: "hb-agent47", REWINDREWIND_AGENT_RUN_ID: "session-9" },
+    fetch: async (url) => {
+      seen.push(String(url));
+      return jsonResponse({ ok: true, events: [] });
+    },
+  });
+
+  assert.equal(await main(["events", "list"], io()), 0);
+  assert.equal(seen.pop(), "https://rw.test/api/projects/p1/events");
+  assert.equal(await main(["events", "list", "--agent-id", "hb-agent47", "--agent-run-id", "session-9"], io()), 0);
+  assert.equal(seen.pop(), "https://rw.test/api/projects/p1/events?agent_id=hb-agent47&agent_run_id=session-9");
+  assert.equal(await main(["events", "list", "--agents", "exclude"], io()), 0);
+  assert.equal(seen.pop(), "https://rw.test/api/projects/p1/events?agents=exclude");
+
+  const rejected = io();
+  assert.notEqual(await main(["events", "list", "--agents", "some"], rejected), 0);
+  assert.equal(seen.length, 0);
+  assert.match(rejected.stderr.text, /Unknown --agents value: some/);
 });
 
 test("events list forwards canonical received-at time filters", async () => {
@@ -982,7 +1039,7 @@ function harness(overrides = {}) {
   };
 }
 
-function releaseManifest(version = "0.6.1") {
+function releaseManifest(version = "0.7.0") {
   return {
     schema_version: 1,
     source: "github",
@@ -999,21 +1056,21 @@ function releaseManifest(version = "0.6.1") {
 test("update --check reports a newer semantic version without installing it", async () => {
   let installs = 0;
   const io = harness({
-    fetch: async () => jsonResponse(releaseManifest("0.7.0")),
+    fetch: async () => jsonResponse(releaseManifest("0.8.0")),
     runCommand: async () => { installs += 1; return { code: 0 }; },
   });
 
   assert.equal(await main(["update", "--check", "--json"], io), 0);
   const out = JSON.parse(io.stdout.text);
-  assert.equal(out.current_version, "0.6.1");
-  assert.equal(out.latest_version, "0.7.0");
+  assert.equal(out.current_version, "0.7.0");
+  assert.equal(out.latest_version, "0.8.0");
   assert.equal(out.update_available, true);
   assert.equal(out.updated, false);
   assert.equal(installs, 0);
 });
 
 test("update rejects a manifest from a different GitHub repository", async () => {
-  const manifest = releaseManifest("0.7.0");
+  const manifest = releaseManifest("0.8.0");
   manifest.repository = "example/rewindrewindcli";
   const io = harness({ fetch: async () => jsonResponse(manifest) });
 
@@ -1024,10 +1081,10 @@ test("update rejects a manifest from a different GitHub repository", async () =>
 test("update --yes installs the exact manifest release through npm", async () => {
   const calls = [];
   const io = harness({
-    fetch: async () => jsonResponse(releaseManifest("0.7.0")),
+    fetch: async () => jsonResponse(releaseManifest("0.8.0")),
     runCommand: async (command, args) => {
       calls.push({ command, args });
-      return command === "rewindrewind" ? { code: 0, stdout: "0.7.0\n" } : { code: 0 };
+      return command === "rewindrewind" ? { code: 0, stdout: "0.8.0\n" } : { code: 0 };
     },
   });
 
@@ -1037,7 +1094,7 @@ test("update --yes installs the exact manifest release through npm", async () =>
   assert.deepEqual(calls, [
     {
       command: "npm",
-      args: ["install", "--global", "--no-audit", "--no-fund", "github:rewind-rewind/rewindrewindcli#v0.7.0"],
+      args: ["install", "--global", "--no-audit", "--no-fund", "github:rewind-rewind/rewindrewindcli#v0.8.0"],
     },
     { command: "rewindrewind", args: ["--version"] },
   ]);
@@ -1051,7 +1108,7 @@ test("ordinary human commands show a fresh cached update notice", async () => {
     await writeFile(join(cacheDirectory, "update-check.json"), JSON.stringify({
       schema_version: 1,
       checked_at: "2026-09-13T12:00:00.000Z",
-      manifest: releaseManifest("0.7.0"),
+      manifest: releaseManifest("0.8.0"),
     }));
     const io = harness({
       now: () => Date.parse("2026-09-13T13:00:00.000Z"),
@@ -1061,7 +1118,7 @@ test("ordinary human commands show a fresh cached update notice", async () => {
     });
 
     assert.equal(await main(["health"], io), 0);
-    assert.match(io.stderr.text, /Update available.*0\.6\.1.*0\.7\.0/);
+    assert.match(io.stderr.text, /Update available.*0\.7\.0.*0\.8\.0/);
     assert.match(io.stderr.text, /rewindrewind update --yes/);
   } finally {
     await rm(temp, { recursive: true, force: true });
@@ -1076,7 +1133,7 @@ test("status JSON includes cached update metadata without corrupting output", as
     await writeFile(join(cacheDirectory, "update-check.json"), JSON.stringify({
       schema_version: 1,
       checked_at: "2026-09-13T12:00:00.000Z",
-      manifest: releaseManifest("0.7.0"),
+      manifest: releaseManifest("0.8.0"),
     }));
     const io = harness({
       now: () => Date.parse("2026-09-13T13:00:00.000Z"),
@@ -1086,7 +1143,7 @@ test("status JSON includes cached update metadata without corrupting output", as
 
     assert.equal(await main(["status", "--json"], io), 0);
     const out = JSON.parse(io.stdout.text);
-    assert.equal(out.cli_update.latest_version, "0.7.0");
+    assert.equal(out.cli_update.latest_version, "0.8.0");
     assert.equal(out.cli_update.update_available, true);
     assert.equal(io.stderr.text, "");
   } finally {
