@@ -131,7 +131,7 @@ from app telemetry with `--agents only` or `--agents exclude`.
 ## Primitives — you can do EVERYTHING from the CLI
 
 ```sh
-rewindrewind help       agent | auth | sdk | events | exceptions | visits | support | health | metrics | noise | notifications | members | sourcemaps | troubleshooting
+rewindrewind help       agent | auth | sdk | events | exceptions | visits | support | health | metrics | views | noise | notifications | members | sourcemaps | troubleshooting
 rewindrewind sdk        list | show <name> | primitives <name> | doctor [name] | upgrade [name] | snippet <name> | env
 rewindrewind projects   list | create | get | update | delete
 rewindrewind members    list | invite | role | remove
@@ -144,6 +144,7 @@ rewindrewind notifications get | update | environment
 rewindrewind project-health get | evaluate
 rewindrewind health-rules list | get | create | update | delete
 rewindrewind metrics    list | get | create | update | delete | evaluate
+rewindrewind views      list | get | frames | create | update | delete
 rewindrewind event-types list
 rewindrewind visits     send | list
 rewindrewind usage      get

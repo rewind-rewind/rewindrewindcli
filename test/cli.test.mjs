@@ -28,7 +28,7 @@ test("installed bin symlink executes the cli", async () => {
     const link = join(temp, "rewindrewind");
     await symlink(join(thisDir, "..", "bin", "rewindrewind.mjs"), link);
     const { stdout } = await execFileP(link, ["--version"]);
-    assert.equal(stdout.trim(), "0.7.0");
+    assert.equal(stdout.trim(), "0.8.0");
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -1039,7 +1039,7 @@ function harness(overrides = {}) {
   };
 }
 
-function releaseManifest(version = "0.7.0") {
+function releaseManifest(version = "0.8.0") {
   return {
     schema_version: 1,
     source: "github",
@@ -1056,21 +1056,21 @@ function releaseManifest(version = "0.7.0") {
 test("update --check reports a newer semantic version without installing it", async () => {
   let installs = 0;
   const io = harness({
-    fetch: async () => jsonResponse(releaseManifest("0.8.0")),
+    fetch: async () => jsonResponse(releaseManifest("0.9.0")),
     runCommand: async () => { installs += 1; return { code: 0 }; },
   });
 
   assert.equal(await main(["update", "--check", "--json"], io), 0);
   const out = JSON.parse(io.stdout.text);
-  assert.equal(out.current_version, "0.7.0");
-  assert.equal(out.latest_version, "0.8.0");
+  assert.equal(out.current_version, "0.8.0");
+  assert.equal(out.latest_version, "0.9.0");
   assert.equal(out.update_available, true);
   assert.equal(out.updated, false);
   assert.equal(installs, 0);
 });
 
 test("update rejects a manifest from a different GitHub repository", async () => {
-  const manifest = releaseManifest("0.8.0");
+  const manifest = releaseManifest("0.9.0");
   manifest.repository = "example/rewindrewindcli";
   const io = harness({ fetch: async () => jsonResponse(manifest) });
 
@@ -1081,10 +1081,10 @@ test("update rejects a manifest from a different GitHub repository", async () =>
 test("update --yes installs the exact manifest release through npm", async () => {
   const calls = [];
   const io = harness({
-    fetch: async () => jsonResponse(releaseManifest("0.8.0")),
+    fetch: async () => jsonResponse(releaseManifest("0.9.0")),
     runCommand: async (command, args) => {
       calls.push({ command, args });
-      return command === "rewindrewind" ? { code: 0, stdout: "0.8.0\n" } : { code: 0 };
+      return command === "rewindrewind" ? { code: 0, stdout: "0.9.0\n" } : { code: 0 };
     },
   });
 
@@ -1094,7 +1094,7 @@ test("update --yes installs the exact manifest release through npm", async () =>
   assert.deepEqual(calls, [
     {
       command: "npm",
-      args: ["install", "--global", "--no-audit", "--no-fund", "github:rewind-rewind/rewindrewindcli#v0.8.0"],
+      args: ["install", "--global", "--no-audit", "--no-fund", "github:rewind-rewind/rewindrewindcli#v0.9.0"],
     },
     { command: "rewindrewind", args: ["--version"] },
   ]);
@@ -1108,7 +1108,7 @@ test("ordinary human commands show a fresh cached update notice", async () => {
     await writeFile(join(cacheDirectory, "update-check.json"), JSON.stringify({
       schema_version: 1,
       checked_at: "2026-09-13T12:00:00.000Z",
-      manifest: releaseManifest("0.8.0"),
+      manifest: releaseManifest("0.9.0"),
     }));
     const io = harness({
       now: () => Date.parse("2026-09-13T13:00:00.000Z"),
@@ -1118,7 +1118,7 @@ test("ordinary human commands show a fresh cached update notice", async () => {
     });
 
     assert.equal(await main(["health"], io), 0);
-    assert.match(io.stderr.text, /Update available.*0\.7\.0.*0\.8\.0/);
+    assert.match(io.stderr.text, /Update available.*0\.8\.0.*0\.9\.0/);
     assert.match(io.stderr.text, /rewindrewind update --yes/);
   } finally {
     await rm(temp, { recursive: true, force: true });
@@ -1133,7 +1133,7 @@ test("status JSON includes cached update metadata without corrupting output", as
     await writeFile(join(cacheDirectory, "update-check.json"), JSON.stringify({
       schema_version: 1,
       checked_at: "2026-09-13T12:00:00.000Z",
-      manifest: releaseManifest("0.8.0"),
+      manifest: releaseManifest("0.9.0"),
     }));
     const io = harness({
       now: () => Date.parse("2026-09-13T13:00:00.000Z"),
@@ -1143,7 +1143,7 @@ test("status JSON includes cached update metadata without corrupting output", as
 
     assert.equal(await main(["status", "--json"], io), 0);
     const out = JSON.parse(io.stdout.text);
-    assert.equal(out.cli_update.latest_version, "0.8.0");
+    assert.equal(out.cli_update.latest_version, "0.9.0");
     assert.equal(out.cli_update.update_available, true);
     assert.equal(io.stderr.text, "");
   } finally {
@@ -1590,4 +1590,39 @@ test("notifications, project health, event types, and usage have discoverable co
   ]);
   assert.deepEqual(seen[1].body, { new_issue_email_enabled: false, repeat_issue_threshold: 50, repeat_issue_window_minutes: 120 });
   assert.deepEqual(seen[2].body, { environment: "development", enabled: false });
+});
+
+test("views exposes account-wide CRUD and evaluated frames", async () => {
+  const seen = [];
+  const io = harness({
+    env: { REWINDREWIND_API_KEY: "rr_admin_secret", REWINDREWIND_BASE_URL: "https://rw.test" },
+    fetch: async (url, init) => {
+      seen.push({ url: String(url), method: init.method, body: init.body && JSON.parse(init.body) });
+      return jsonResponse({ ok: true, views: [], view: { id: "vw_1" }, cards: [] });
+    },
+  });
+  const specification = JSON.stringify({
+    name: "Paid acquisition",
+    projects: ["hexcraft", "quillith"],
+    inputs: { conversions: { metric: "conversions_30d" } },
+    cards: [{ title: "Conversions", visual: "stat", by: "total", formula: "sum(conversions)" }],
+  });
+
+  assert.equal(await main(["views", "list"], io), 0);
+  assert.equal(await main(["views", "get", "vw_1"], io), 0);
+  assert.equal(await main(["views", "frames", "vw_1"], io), 0);
+  assert.equal(await main(["views", "create", "--data", specification], io), 0);
+  assert.equal(await main(["views", "update", "vw_1", "--data", specification], io), 0);
+  assert.equal(await main(["views", "delete", "vw_1"], io), 0);
+
+  assert.deepEqual(seen.map(({ method, url }) => [method, url]), [
+    ["GET", "https://rw.test/api/views"],
+    ["GET", "https://rw.test/api/views/vw_1"],
+    ["GET", "https://rw.test/api/views/vw_1/frames"],
+    ["POST", "https://rw.test/api/views"],
+    ["PATCH", "https://rw.test/api/views/vw_1"],
+    ["DELETE", "https://rw.test/api/views/vw_1"],
+  ]);
+  assert.deepEqual(seen[3].body, JSON.parse(specification));
+  assert.notEqual(await main(["views", "frames"], io), 0);
 });

@@ -87,6 +87,7 @@ const COMMAND_DIRECTORY = [
   { command: "invites list|get|resend|revoke", summary: "Track invites as pending, accepted, or expired; resend or revoke one." },
   { command: "health-rules list|get|create|update|delete", summary: "Configure project health rules from JSON files or stdin." },
   { command: "metrics list|get|create|update|delete|evaluate", summary: "Configure project dashboard metrics from JSON files or stdin." },
+  { command: "views list|get|frames|create|update|delete", summary: "Manage account-wide views: cross-project reports built from inputs, formulas, and cards." },
   { command: "project-health get|evaluate", summary: "Read project health and evaluation history, or evaluate rules now." },
   { command: "event-types list", summary: "Discover retained event names for rules and integrations." },
   { command: "noise catalog|catalog-set|list|get|preview|create|update|disable|enable|matches", summary: "Inspect and manage known-noise filters." },
@@ -676,6 +677,25 @@ const HELP_TOPICS = {
     ],
     see_also: ["help health", "help events"],
   },
+  views: {
+    id: "views",
+    title: "Views",
+    summary: "Views combine inputs from several projects into stat, table, line, bar, and heat-map cards.",
+    details: [
+      "A view is one JSON document: projects (ids or slugs), named inputs, and cards whose formulas combine those inputs.",
+      "An input is either {\"metric\": \"<key>\"}, which reads each project's own metric with that key, or an inline event_count, event_sum, daily_visits, or event_latest (with covers) measure.",
+      "Formulas use + - * / and sum avg min max count. `spend / conversions` is per project; `sum(spend) / sum(conversions)` is the ratio of totals.",
+      "Combining values over different windows is rejected. A total is unknown when any project is missing, and the reason names it.",
+      "`views frames <view-id>` returns the evaluated cards as data. Anyone in the account can open the view's url.",
+    ],
+    commands: [
+      "rewindrewind views list",
+      "rewindrewind views create --data @view.json",
+      "rewindrewind views frames <view-id>",
+      "rewindrewind views update <view-id> --data -",
+    ],
+    see_also: ["help metrics"],
+  },
   noise: {
     id: "noise",
     title: "Noise Rules",
@@ -877,6 +897,8 @@ async function dispatch(ctx) {
       return healthRules(ctx, action);
     case "metrics":
       return metrics(ctx, action);
+    case "views":
+      return views(ctx, action);
     case "project-health":
       return projectHealth(ctx, action);
     case "event-types":
@@ -1452,6 +1474,7 @@ function commandHelp(name) {
     },
     "health-rules": { usage: ["rewindrewind health-rules list", "rewindrewind health-rules get <rule-id>", "rewindrewind health-rules create --data @rule.json", "rewindrewind health-rules update <rule-id> --data -", "rewindrewind health-rules delete <rule-id>"], see_also: ["metrics", "openapi"] },
     metrics: { usage: ["rewindrewind metrics list", "rewindrewind metrics get <metric-id>", "rewindrewind metrics create --data @metric.json", "rewindrewind metrics update <metric-id> --data -", "rewindrewind metrics delete <metric-id>", "rewindrewind metrics evaluate"], see_also: ["health-rules", "openapi"] },
+    views: { usage: ["rewindrewind views list", "rewindrewind views get <view-id>", "rewindrewind views frames <view-id>", "rewindrewind views create --data @view.json", "rewindrewind views update <view-id> --data -", "rewindrewind views delete <view-id>"], details: HELP_TOPICS.views.details, see_also: ["help views", "metrics"] },
     "project-health": { usage: HELP_TOPICS.health.commands, see_also: ["help health", "health-rules", "metrics"] },
     "event-types": { usage: ["rewindrewind event-types list --query checkout --limit 12"], see_also: ["help health", "help metrics"] },
     noise: { usage: HELP_TOPICS.noise.commands, details: HELP_TOPICS.noise.details, see_also: HELP_TOPICS.noise.see_also },
@@ -2285,6 +2308,29 @@ async function metrics(ctx, action) {
     return request(ctx, "POST", `${base}/evaluate`, { body });
   }
   throw usage("Expected a metrics action: list, get, create, update, delete, evaluate.");
+}
+
+async function views(ctx, action) {
+  const viewId = ctx.command[2];
+  const base = "/api/views";
+  const requireId = (verb) => {
+    if (!viewId) throw usage(`Expected \`views ${verb} <view-id>\`.`);
+    return `${base}/${encodeURIComponent(viewId)}`;
+  };
+  if (action === "list") return request(ctx, "GET", base);
+  if (action === "get") return request(ctx, "GET", requireId("get"));
+  if (action === "frames") return request(ctx, "GET", `${requireId("frames")}/frames`);
+  if (action === "create") {
+    const body = await jsonInput(requiredOption(ctx.options, "data"), ctx.streams.stdin);
+    return request(ctx, "POST", base, { body });
+  }
+  if (action === "update") {
+    const path = requireId("update");
+    const body = await jsonInput(requiredOption(ctx.options, "data"), ctx.streams.stdin);
+    return request(ctx, "PATCH", path, { body });
+  }
+  if (action === "delete") return request(ctx, "DELETE", requireId("delete"));
+  throw usage("Expected a views action: list, get, frames, create, update, delete.");
 }
 
 async function projectHealth(ctx, action) {
