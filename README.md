@@ -192,6 +192,18 @@ them. Both take the same JSON specification shape and both support
 evaluation, which can lag a specification change — `rewindrewind metrics
 evaluate` recomputes every metric against current data.
 
+Views are account-wide reports that combine keyed metrics or inline measures
+from several projects into stat, table, line, bar, and heat-map cards:
+
+```sh
+rewindrewind views list
+rewindrewind views create --data @view.json
+rewindrewind views frames VIEW_ID
+rewindrewind views update VIEW_ID --data -
+```
+
+`rewindrewind help views` describes the specification and formula language.
+
 Operate customer support:
 
 ```sh
