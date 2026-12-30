@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bin/test 1>&2 || echo 'bin/test reported issues (non-blocking stop hook).' >&2"
+            "command": "npm run --silent lint 1>&2 || exit 2"
           }
         ]
       }
